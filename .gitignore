@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+*.so
+*.npz
+.pytest_cache/
+
+# packaging leftovers
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+
+# PBS job logs (jobname.oJOBID / jobname.eJOBID)
+*.o[0-9]*
+*.e[0-9]*
+
+# local editor metadata
+.cursor/
+.claude/

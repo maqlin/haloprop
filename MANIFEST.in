@@ -1,0 +1,12 @@
+include Makefile
+recursive-include cpp *.cpp *.c *.h
+recursive-include examples *.py
+recursive-include scripts *.py
+recursive-include jobs *.sh
+recursive-include tests *.py
+global-exclude *.so
+global-exclude *.pyc
+global-exclude *.npz
+prune .pytest_cache
+prune .cursor
+prune .claude

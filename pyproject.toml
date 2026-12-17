@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "haloprop"
+version = "0.1.0"
+description = "用 Python 读 TNG snapshot，用 C++ Barnes-Hut 计算暗物质晕的 spin 剖面"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy", "h5py"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
