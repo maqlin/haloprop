@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "haloprop"
 version = "0.1.0"
-description = "用 Python 读 TNG snapshot，用 C++ Barnes-Hut 计算暗物质晕的 spin 剖面"
+description = "Dark-matter halo properties and large-scale density, with a C++ kernel"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy", "h5py"]

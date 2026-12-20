@@ -1,0 +1,87 @@
+{
+  "simulation_type": "TNG",
+  // Which reader to use: "TNG" or "Colibre". Colibre is reserved; its reader is not implemented yet.
+
+  "particle_path": "/hscratch/maqlin/TNG300-1-Dark",
+  // Directory of the raw particle snapshot. Do not point this at a preprocessed gadget file.
+  // TNG layout: <particle_path>/output/snapdir_099/snap_099.0.hdf5
+  // The value above is the Sirius TNG300-1-Dark snapshot. Change it on another machine.
+
+  "snap": 99,
+  // Snapshot number. TNG opens output/snapdir_<snap>/snap_<snap>.*.hdf5 under particle_path.
+
+  "halo_catalog": "/sscratch/maqlin/TNG300-1-Dark/Spin_profile/diffz/TNG300_IdMxyzvs_M10.5_Group.snap99.txt",
+  // Halo file path. Whitespace-separated columns: id M x y z vx vy vz.
+  // M is in catalog_mass_unit_msun_h (default 1e10 Msun/h). x, y, z are comoving Mpc/h.
+
+  "cell_index": "/sscratch/maqlin/TNG300-1-Dark/haloprop_cache/snap099_cell_segments",
+  // Prefix of the cell-segment index, without a suffix. The reader expects
+  // <cell_index>.json, <cell_index>.cells.npy and <cell_index>.segs.
+  // This is the index that keeps a halo read on the 1 Mpc/h cells the search sphere touches.
+  // Build it once per snapshot if those three files are missing:
+  //   qsub jobs/qsub_build_cell_segments.sh
+
+  "block_index": "/sscratch/maqlin/TNG300-1-Dark/haloprop_cache/snap099_block_index.npz",
+  // Optional. Block bounding boxes (.npz). The batch reader uses them to skip a file
+  // whose every block misses the halo group. Single-halo reads use cell_index when it is set.
+  //   python scripts/build_block_index.py --base <particle_path> --snap <snap> --out <block_index>
+
+  "output": "/sscratch/maqlin/TNG300-1-Dark/haloprop_cache",
+  // Directory for text results. Empty means the current directory. The directory is created when a script writes a file.
+  // First-halo spin check on Sirius uses
+  // /sscratch/maqlin/TNG300-1-Dark/Spin_profile/diffz/TNG300_snap099_M10.5_all_bound_0_4Rvir_n_Spin3_Vel3.txt
+
+  "simulation": {
+    "name": "TNG300-1-Dark",
+    // Label for this run. It does not select the reader; simulation_type does.
+
+    "box_mpc_h": null,
+    // Comoving box size in Mpc/h. null reads Header/BoxSize from the snapshot.
+
+    "omega_m": null,
+    // Matter density. null reads Header/Omega0 from the snapshot.
+
+    "redshift": null,
+    // Redshift. null reads Header/Redshift from the snapshot.
+
+    "particle_mass_msun_h": 4.7e7,
+    // Dark-matter particle mass in Msun/h used inside the potential. 4.7e7 is the original program's value. The TNG header mass is about 4.727e7.
+
+    "catalog_mass_unit_msun_h": 1.0e10
+    // Unit of the M column in halo_catalog. 1e10 means that column is in 1e10 Msun/h.
+  },
+
+  "halo": {
+    "particles": "bound",
+    // "bound" keeps bound particles and evaluates potential and kinetic energy. "all" uses every particle in the radial range and skips that energy. compute_unbound requires "bound".
+
+    "rmax_over_rvir": 4.0,
+    // Outer radius of the halo sample, in units of Rvir. The search radius is Rvir * rmax_over_rvir * (1 + z).
+
+    "rmin_over_rvir": 0.0,
+    // Inner radius of the spin shells, in units of Rvir.
+
+    "nbins": 16,
+    // Number of linear spin shells between rmin_over_rvir and rmax_over_rvir.
+
+    "shape_radius_over_rvir": 1.0,
+    // Radius of the reduced inertia tensor, in units of Rvir. The potential, when needed, still uses the rmax sample.
+
+    "shape_iterations": 50
+    // Iterations of the reduced inertia tensor.
+  },
+
+  "environment": {
+    "rmin_mpc_h": 5.0,
+    // Inner large-scale shell edge in comoving Mpc/h. Not scaled by Rvir.
+
+    "rmax_mpc_h": 12.0,
+    // Outer large-scale shell edge in comoving Mpc/h. This is also the query radius.
+
+    "nbins": 10,
+    // Number of shells from rmin_mpc_h to rmax_mpc_h.
+
+    "binning": "log"
+    // "log" uses logarithmic shells, matching the original pair-count program. No potential is evaluated.
+  }
+}

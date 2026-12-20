@@ -1,5 +1,8 @@
-// Numerical kernel for bound/unbound counts and spin profiles.
-// The arithmetic follows cope_TNG_spin.cpp (Barnes-Hut potential + float profiles).
+// Kinetic energy and the Barnes-Hut potential run only when a result needs
+// the bound/unbound split: spin, the unbound count, and properties that keep
+// only bound particles (shape, beta). Concentration and the large-scale
+// shells never call evaluate_energy.
+// The arithmetic follows cope_TNG_spin.cpp and cope_TNG_2pcf.cpp.
 // fast3tree is (C) 2010 Peter Behroozi.
 
 #include <algorithm>
@@ -7,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -241,38 +245,6 @@ static void compute_potential(struct potential *po, int64_t nump) {
     fast3tree_free(&tree);
 }
 
-struct OrderKey {
-    int32_t legacy_file;
-    int32_t cell;
-    int32_t hdf5_file;
-    int64_t row;
-    int64_t index;
-};
-
-static bool operator<(const OrderKey &a, const OrderKey &b) {
-    if (a.legacy_file != b.legacy_file) return a.legacy_file < b.legacy_file;
-    if (a.cell != b.cell) return a.cell < b.cell;
-    if (a.hdf5_file != b.hdf5_file) return a.hdf5_file < b.hdf5_file;
-    if (a.row != b.row) return a.row < b.row;
-    return a.index < b.index;
-}
-
-static int cell_id_in_file(float x, float y, float z, const float *bmin, const float *bmax, int grid) {
-    float dx = (bmax[0] - bmin[0]) / static_cast<float>(grid);
-    float dy = (bmax[1] - bmin[1]) / static_cast<float>(grid);
-    float dz = (bmax[2] - bmin[2]) / static_cast<float>(grid);
-    int xid = dx > 0.0f ? static_cast<int>((x - bmin[0]) / dx) : 0;
-    int yid = dy > 0.0f ? static_cast<int>((y - bmin[1]) / dy) : 0;
-    int zid = dz > 0.0f ? static_cast<int>((z - bmin[2]) / dz) : 0;
-    if (xid < 0) xid = 0;
-    if (yid < 0) yid = 0;
-    if (zid < 0) zid = 0;
-    if (xid >= grid) xid = grid - 1;
-    if (yid >= grid) yid = grid - 1;
-    if (zid >= grid) zid = grid - 1;
-    return xid * grid * grid + yid * grid + zid;
-}
-
 struct HaloSpinResult {
     double rvir;
     double redshift;
@@ -282,6 +254,357 @@ struct HaloSpinResult {
     int64_t n_bound;
     int64_t n_unbound;
 };
+
+struct HaloScalars {
+    double cvmax;
+    double beta;
+    double alen;
+    double blen;
+    double clen;
+    double a_axis[3];
+    double b_axis[3];
+    double c_axis[3];
+};
+
+struct Prepared {
+    std::vector<potential> po;
+    double rvir;
+};
+
+static int build_particles(
+    const float *pos,
+    const float *vel,
+    int64_t n,
+    double hx, double hy, double hz,
+    double hvx, double hvy, double hvz,
+    double mvir_1e10,
+    double redshift,
+    double omega0,
+    double box,
+    float rmax_over_rvir,
+    float particle_mass,
+    Prepared *prepared) {
+    if (!pos || !prepared || n < 0 || rmax_over_rvir <= 0.0f) return 1;
+    g_parmass = particle_mass;
+    const float box_f = static_cast<float>(box);
+    const float hx_f = static_cast<float>(hx);
+    const float hy_f = static_cast<float>(hy);
+    const float hz_f = static_cast<float>(hz);
+    const double rvir = convert_mvir2rvir_impl(redshift, omega0, mvir_1e10 * 1e10);
+    const float rmax = rmax_over_rvir;
+
+    std::vector<int64_t> selected;
+    selected.reserve(static_cast<size_t>(std::min(n, static_cast<int64_t>(1000000))));
+    for (int64_t i = 0; i < n; ++i) {
+        float px = pos[3 * i];
+        float py = pos[3 * i + 1];
+        float pz = pos[3 * i + 2];
+        refine_position(px, box_f);
+        refine_position(py, box_f);
+        refine_position(pz, box_f);
+        float dx = static_cast<float>(period_box_dd(px, hx_f, box_f) / (1.0 + redshift));
+        float dy = static_cast<float>(period_box_dd(py, hy_f, box_f) / (1.0 + redshift));
+        float dz = static_cast<float>(period_box_dd(pz, hz_f, box_f) / (1.0 + redshift));
+        float dr = radial_distance(dx, dy, dz);
+        float rratio = static_cast<float>(dr / rvir);
+        if (rratio >= rmax) continue;
+        selected.push_back(i);
+    }
+
+    const int64_t nsel = static_cast<int64_t>(selected.size());
+    prepared->po.assign(static_cast<size_t>(nsel), potential());
+    prepared->rvir = rvir;
+    for (int64_t s = 0; s < nsel; ++s) {
+        int64_t i = selected[s];
+        float px = pos[3 * i];
+        float py = pos[3 * i + 1];
+        float pz = pos[3 * i + 2];
+        refine_position(px, box_f);
+        refine_position(py, box_f);
+        refine_position(pz, box_f);
+        float dx = static_cast<float>(period_box_dd(px, hx_f, box_f) / (1.0 + redshift));
+        float dy = static_cast<float>(period_box_dd(py, hy_f, box_f) / (1.0 + redshift));
+        float dz = static_cast<float>(period_box_dd(pz, hz_f, box_f) / (1.0 + redshift));
+        float dvx = 0.0f, dvy = 0.0f, dvz = 0.0f;
+        if (vel) {
+            dvx = static_cast<float>(vel[3 * i] / std::sqrt(1.0 + redshift) - hvx);
+            dvy = static_cast<float>(vel[3 * i + 1] / std::sqrt(1.0 + redshift) - hvy);
+            dvz = static_cast<float>(vel[3 * i + 2] / std::sqrt(1.0 + redshift) - hvz);
+        }
+        float dr = radial_distance(dx, dy, dz);
+        prepared->po[static_cast<size_t>(s)].pos[0] = dx;
+        prepared->po[static_cast<size_t>(s)].pos[1] = dy;
+        prepared->po[static_cast<size_t>(s)].pos[2] = dz;
+        prepared->po[static_cast<size_t>(s)].pos[3] = dvx;
+        prepared->po[static_cast<size_t>(s)].pos[4] = dvy;
+        prepared->po[static_cast<size_t>(s)].pos[5] = dvz;
+        prepared->po[static_cast<size_t>(s)].r2 = static_cast<double>(dr * dr);
+        prepared->po[static_cast<size_t>(s)].pe = 0.0;
+        prepared->po[static_cast<size_t>(s)].ke = 0.0;
+    }
+    return 0;
+}
+
+static void evaluate_energy(Prepared *prepared, double redshift, double omega0) {
+    const int64_t nsel = static_cast<int64_t>(prepared->po.size());
+    if (nsel <= 0) return;
+    compute_kinetic_energy(prepared->po.data(), nsel, redshift, omega0);
+    compute_potential(prepared->po.data(), nsel);
+}
+
+static void write_meta(HaloSpinResult *meta, double rvir, double redshift, double omega0,
+                       int32_t nbins, int64_t n_selected, int64_t n_bound, int64_t n_unbound) {
+    meta->rvir = rvir;
+    meta->redshift = redshift;
+    meta->omega0 = omega0;
+    meta->nbins = nbins;
+    meta->n_selected = n_selected;
+    meta->n_bound = n_bound;
+    meta->n_unbound = n_unbound;
+}
+
+static bool jacbi_cor(double *matrix, int n_dim, double *vectors, double *eigenvalues, double eps, int max_iter) {
+    for (int i = 0; i < n_dim; ++i) {
+        vectors[i * n_dim + i] = 1.0;
+        for (int j = 0; j < n_dim; ++j) {
+            if (i != j) vectors[i * n_dim + j] = 0.0;
+        }
+    }
+    int n_count = 0;
+    while (1) {
+        double db_max = matrix[1];
+        int n_row = 0;
+        int n_col = 1;
+        for (int i = 0; i < n_dim; ++i) {
+            for (int j = 0; j < n_dim; ++j) {
+                double d = std::fabs(matrix[i * n_dim + j]);
+                if ((i != j) && (d > db_max)) {
+                    db_max = d;
+                    n_row = i;
+                    n_col = j;
+                }
+            }
+        }
+        if (db_max < eps) break;
+        if (n_count > max_iter) break;
+        n_count++;
+        double db_app = matrix[n_row * n_dim + n_row];
+        double db_apq = matrix[n_row * n_dim + n_col];
+        double db_aqq = matrix[n_col * n_dim + n_col];
+        double db_angle = 0.5 * std::atan2(-2 * db_apq, db_aqq - db_app);
+        double db_sin = std::sin(db_angle);
+        double db_cos = std::cos(db_angle);
+        double db_sin2 = std::sin(2 * db_angle);
+        double db_cos2 = std::cos(2 * db_angle);
+        matrix[n_row * n_dim + n_row] = db_app * db_cos * db_cos + db_aqq * db_sin * db_sin + 2 * db_apq * db_cos * db_sin;
+        matrix[n_col * n_dim + n_col] = db_app * db_sin * db_sin + db_aqq * db_cos * db_cos - 2 * db_apq * db_cos * db_sin;
+        matrix[n_row * n_dim + n_col] = 0.5 * (db_aqq - db_app) * db_sin2 + db_apq * db_cos2;
+        matrix[n_col * n_dim + n_row] = matrix[n_row * n_dim + n_col];
+        for (int i = 0; i < n_dim; ++i) {
+            if ((i != n_col) && (i != n_row)) {
+                int u = i * n_dim + n_row;
+                int w = i * n_dim + n_col;
+                db_max = matrix[u];
+                matrix[u] = matrix[w] * db_sin + db_max * db_cos;
+                matrix[w] = matrix[w] * db_cos - db_max * db_sin;
+            }
+        }
+        for (int j = 0; j < n_dim; ++j) {
+            if ((j != n_col) && (j != n_row)) {
+                int u = n_row * n_dim + j;
+                int w = n_col * n_dim + j;
+                db_max = matrix[u];
+                matrix[u] = matrix[w] * db_sin + db_max * db_cos;
+                matrix[w] = matrix[w] * db_cos - db_max * db_sin;
+            }
+        }
+        for (int i = 0; i < n_dim; ++i) {
+            int u = i * n_dim + n_row;
+            int w = i * n_dim + n_col;
+            db_max = vectors[u];
+            vectors[u] = vectors[w] * db_sin + db_max * db_cos;
+            vectors[w] = vectors[w] * db_cos - db_max * db_sin;
+        }
+    }
+    std::multimap<double, int> eigen_map;
+    for (int i = 0; i < n_dim; ++i) {
+        eigenvalues[i] = matrix[i * n_dim + i];
+        eigen_map.insert(std::make_pair(eigenvalues[i], i));
+    }
+    std::vector<double> tmp(static_cast<size_t>(n_dim * n_dim));
+    auto iter = eigen_map.rbegin();
+    for (int j = 0; j < n_dim && iter != eigen_map.rend(); ++iter, ++j) {
+        for (int i = 0; i < n_dim; ++i) tmp[static_cast<size_t>(i * n_dim + j)] = vectors[i * n_dim + iter->second];
+        eigenvalues[j] = iter->first;
+    }
+    for (int i = 0; i < n_dim; ++i) {
+        double sum = 0;
+        for (int j = 0; j < n_dim; ++j) sum += tmp[static_cast<size_t>(j * n_dim + i)];
+        if (sum < 0) {
+            for (int j = 0; j < n_dim; ++j) tmp[static_cast<size_t>(j * n_dim + i)] *= -1;
+        }
+    }
+    std::memcpy(vectors, tmp.data(), sizeof(double) * static_cast<size_t>(n_dim * n_dim));
+    return true;
+}
+
+static double fit_concentration(double y) {
+    return std::log(1.0 + y) - y / (1.0 + y);
+}
+
+static double calc_vmax(const std::vector<potential> &po, double rvir) {
+    const double gc = 4.30117902e-9;
+    const int vmax_bins = 100;
+    int bins[vmax_bins];
+    std::memset(bins, 0, sizeof(bins));
+    double rscale = static_cast<double>(vmax_bins) / rvir;
+    for (size_t i = 0; i < po.size(); ++i) {
+        double r = std::sqrt(po[i].r2);
+        int bin = static_cast<int>(r * rscale);
+        if (bin >= vmax_bins) continue;
+        if (bin < 0) bin = 0;
+        bins[bin]++;
+    }
+    double tp = 0.0, vmax = 0.0;
+    for (int i = 0; i < vmax_bins; ++i) {
+        double r = (i + 1.0) / rscale;
+        if (r < 0.001) r = 0.001;
+        tp += bins[i];
+        double vcirc = tp / r;
+        if (vcirc > vmax) vmax = vcirc;
+    }
+    return std::sqrt(gc * vmax * g_parmass);
+}
+
+static double calc_cvmax(const std::vector<potential> &po, double mvir_1e10, double rvir) {
+    double mvir = mvir_1e10 * 1e10;
+    double vvir = std::sqrt((2 * 6.754 * mvir / (rvir * 3.1 * 1e9)));
+    double vmax = calc_vmax(po, rvir);
+    double ratio = vmax / vvir;
+    double eps = 0.2, tol = 0.000001;
+    double cmin = 2.4, cmax = 200.0;
+    int ncount = 0;
+    while (eps > tol) {
+        if (ncount++ > 100) break;
+        double cnow = (cmax + cmin) / 2.0;
+        double anow = std::sqrt(0.216 * cnow / fit_concentration(cnow));
+        if (anow >= ratio) cmax = cnow;
+        else cmin = cnow;
+        eps = std::fabs(anow - ratio);
+    }
+    return (cmax + cmin) / 2.0;
+}
+
+static void calc_shape(const std::vector<potential> &po, double rvir, double times, int iters,
+                       int bound_only, HaloScalars *out) {
+    const int ndim = 3;
+    double radius = times * rvir;
+    double hbta = 0.0, hcta = 0.0;
+    double eig[3];
+    double orth[9];
+    double mass[9];
+    for (int i = 0; i < ndim; ++i) {
+        orth[ndim * i + i] = 1.0;
+        eig[i] = radius * radius;
+        for (int j = 0; j < ndim; ++j) {
+            if (i != j) orth[ndim * i + j] = 0.0;
+        }
+    }
+    for (int iter = 0; iter < iters; ++iter) {
+        double weight = 0.0;
+        for (int p = 0; p < ndim * ndim; ++p) mass[p] = 0.0;
+        for (size_t id = 0; id < po.size(); ++id) {
+            if (bound_only && po[id].pe < po[id].ke) continue;
+            double r = 0.0;
+            for (int k = 0; k < 3; ++k) {
+                double dr = 0.0;
+                for (int l = 0; l < 3; ++l) dr += orth[ndim * l + k] * po[id].pos[l];
+                r += dr * dr / eig[k];
+            }
+            if (r <= 0.01 || r > 1) continue;
+            double tw = 1.0 / r;
+            weight += tw;
+            for (int k = 0; k < 3; ++k) {
+                double dr = po[id].pos[k];
+                mass[k * ndim + k] += dr * dr * tw;
+                for (int l = 0; l < k; ++l) {
+                    double dr2 = po[id].pos[l];
+                    mass[k * ndim + l] += dr * dr2 * tw;
+                    mass[l * ndim + k] = mass[k * ndim + l];
+                }
+            }
+        }
+        if (!weight) return;
+        for (int k = 0; k < ndim * ndim; ++k) mass[k] /= weight;
+        jacbi_cor(mass, ndim, orth, eig, 1e-9, 50);
+        int a = 0, b = 1, c = 2;
+        if (!eig[0] || !eig[1] || !eig[2]) return;
+        if (eig[1] > eig[0]) { b = 0; a = 1; }
+        if (eig[2] > eig[b]) { c = b; b = 2; }
+        if (eig[b] > eig[a]) { int t = a; a = b; b = t; }
+        double bta = std::sqrt(eig[b] / eig[a]);
+        double cta = std::sqrt(eig[c] / eig[a]);
+        if (std::fabs(hbta - bta) < 0.01 * bta) return;
+        if (std::fabs(hcta - cta) < 0.01 * cta) return;
+        hbta = bta > 0 ? std::sqrt(eig[b] / eig[a]) : 0.0;
+        hcta = cta > 0 ? std::sqrt(eig[c] / eig[a]) : 0.0;
+        double r = std::sqrt(eig[a]);
+        for (int k = 0; k < 3; ++k) {
+            out->a_axis[k] = orth[k * ndim + a];
+            out->b_axis[k] = orth[k * ndim + b];
+            out->c_axis[k] = orth[k * ndim + c];
+            out->alen = radius;
+            out->blen = hbta * radius;
+            out->clen = hcta * radius;
+            eig[k] = eig[k] * std::pow(radius, 2) / std::pow(r, 2);
+        }
+    }
+}
+
+static double calc_beta(const std::vector<potential> &po, double rvir, double redshift, double omega0,
+                        int bound_only) {
+    double hubble = 100.0 * hubble_scaling_impl(redshift, omega0);
+    double num = 0.0, vr_mean = 0.0, vt_mean = 0.0, vp_mean = 0.0;
+    for (size_t id = 0; id < po.size(); ++id) {
+        if (bound_only && po[id].ke > po[id].pe) continue;
+        double dx = po[id].pos[0], dy = po[id].pos[1], dz = po[id].pos[2];
+        double posxy = std::sqrt(dx * dx + dy * dy);
+        double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (r > rvir || r == 0.0 || posxy == 0.0) continue;
+        double dvx = po[id].pos[3] + hubble * dx;
+        double dvy = po[id].pos[4] + hubble * dy;
+        double dvz = po[id].pos[5] + hubble * dz;
+        vr_mean += (dx * dvx + dy * dvy + dz * dvz) / r;
+        vt_mean += (dvx * dz * dx + dvy * dz * dy - dvz * posxy * posxy) / (r * posxy);
+        vp_mean += (-dvx * dy + dvy * dx) / posxy;
+        num++;
+    }
+    if (num == 0.0) return 0.0;
+    vr_mean /= num;
+    vt_mean /= num;
+    vp_mean /= num;
+    double dvr = 0.0, dvt = 0.0, dvp = 0.0;
+    for (size_t id = 0; id < po.size(); ++id) {
+        if (bound_only && po[id].ke > po[id].pe) continue;
+        double dx = po[id].pos[0], dy = po[id].pos[1], dz = po[id].pos[2];
+        double posxy = std::sqrt(dx * dx + dy * dy);
+        double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (r > rvir || r == 0.0 || posxy == 0.0) continue;
+        double dvx = po[id].pos[3] + hubble * dx;
+        double dvy = po[id].pos[4] + hubble * dy;
+        double dvz = po[id].pos[5] + hubble * dz;
+        double vr = (dx * dvx + dy * dvy + dz * dvz) / r;
+        double vt = (dvx * dz * dx + dvy * dz * dy - dvz * posxy * posxy) / (r * posxy);
+        double vp = (-dvx * dy + dvy * dx) / posxy;
+        dvr += vr * vr;
+        dvt += vt * vt;
+        dvp += vp * vp;
+    }
+    dvr = dvr / num - vr_mean * vr_mean;
+    dvt = dvt / num - vt_mean * vt_mean;
+    dvp = dvp / num - vp_mean * vp_mean;
+    return 1.0 - (dvt + dvp) / dvr / 2.0;
+}
 
 static std::string format_profiles(const std::vector<float> &npro,
                                    const std::vector<float> &spin,
@@ -313,8 +636,6 @@ double haloprop_rvir(double z, double omegam, double mvir_msun) {
 int haloprop_spin_profile(
     const float *pos,
     const float *vel,
-    const int32_t *hdf5_file,
-    const int64_t *row,
     int64_t n,
     double hx, double hy, double hz,
     double hvx, double hvy, double hvz,
@@ -325,13 +646,7 @@ int haloprop_spin_profile(
     float rmax_over_rvir,
     int nbins,
     float particle_mass,
-    int use_legacy_order,
-    int nbox,
-    int nrank,
-    int files_per_rank,
-    int cell_grid,
-    const float *legacy_bmin,
-    const float *legacy_bmax,
+    int bound_only,
     float *out_n,
     float *out_spin,
     float *out_vel,
@@ -340,110 +655,27 @@ int haloprop_spin_profile(
     HaloSpinResult *meta) {
 
     if (!pos || !vel || !out_n || !out_spin || !out_vel || !meta || nbins <= 0 || n < 0) return 1;
-    g_parmass = particle_mass;
-    const float box_f = static_cast<float>(box);
-    const float hx_f = static_cast<float>(hx);
-    const float hy_f = static_cast<float>(hy);
-    const float hz_f = static_cast<float>(hz);
-    const double rvir = convert_mvir2rvir_impl(redshift, omega0, mvir_1e10 * 1e10);
-    const float rmax = rmax_over_rvir;
+    Prepared prepared;
+    int built = build_particles(
+        pos, vel, n,
+        hx, hy, hz, hvx, hvy, hvz,
+        mvir_1e10, redshift, omega0, box,
+        rmax_over_rvir, particle_mass,
+        &prepared);
+    if (built != 0) return built;
+    if (bound_only) evaluate_energy(&prepared, redshift, omega0);
+    const double rvir = prepared.rvir;
+    std::vector<potential> &po = prepared.po;
+    const int64_t nsel = static_cast<int64_t>(po.size());
     const float rmin = 0.0f;
-    const float n_logint = static_cast<float>(nbins) / (rmax - rmin);
-
-    std::vector<int64_t> selected;
-    selected.reserve(static_cast<size_t>(std::min(n, static_cast<int64_t>(1000000))));
-    for (int64_t i = 0; i < n; ++i) {
-        float px = pos[3 * i];
-        float py = pos[3 * i + 1];
-        float pz = pos[3 * i + 2];
-        refine_position(px, box_f);
-        refine_position(py, box_f);
-        refine_position(pz, box_f);
-        float dx = static_cast<float>(period_box_dd(px, hx_f, box_f) / (1.0 + redshift));
-        float dy = static_cast<float>(period_box_dd(py, hy_f, box_f) / (1.0 + redshift));
-        float dz = static_cast<float>(period_box_dd(pz, hz_f, box_f) / (1.0 + redshift));
-        float dr = radial_distance(dx, dy, dz);
-        float rratio = static_cast<float>(dr / rvir);
-        if (rratio >= rmax) continue;
-        selected.push_back(i);
-    }
-
-    if (use_legacy_order && hdf5_file && row && legacy_bmin && legacy_bmax && nbox > 0 && nrank > 0) {
-        const double edge = box / static_cast<double>(nbox);
-        std::vector<OrderKey> keys(selected.size());
-        for (size_t s = 0; s < selected.size(); ++s) {
-            int64_t i = selected[s];
-            float px = pos[3 * i];
-            float py = pos[3 * i + 1];
-            float pz = pos[3 * i + 2];
-            refine_position(px, box_f);
-            refine_position(py, box_f);
-            refine_position(pz, box_f);
-            int ix = static_cast<int>(static_cast<double>(px) / edge);
-            int iy = static_cast<int>(static_cast<double>(py) / edge);
-            int iz = static_cast<int>(static_cast<double>(pz) / edge);
-            if (ix < 0) ix = 0;
-            if (iy < 0) iy = 0;
-            if (iz < 0) iz = 0;
-            if (ix >= nbox) ix = nbox - 1;
-            if (iy >= nbox) iy = nbox - 1;
-            if (iz >= nbox) iz = nbox - 1;
-            int lin = ix * nbox * nbox + iy * nbox + iz;
-            int rank = files_per_rank > 0 ? hdf5_file[i] / files_per_rank : 0;
-            if (rank < 0) rank = 0;
-            if (rank >= nrank) rank = nrank - 1;
-            int legacy = lin * nrank + rank;
-            OrderKey key;
-            key.legacy_file = legacy;
-            key.cell = cell_id_in_file(px, py, pz, legacy_bmin + 3 * legacy, legacy_bmax + 3 * legacy, cell_grid);
-            key.hdf5_file = hdf5_file[i];
-            key.row = row[i];
-            key.index = i;
-            keys[s] = key;
-        }
-        std::sort(keys.begin(), keys.end());
-        for (size_t s = 0; s < keys.size(); ++s) selected[s] = keys[s].index;
-    }
-
-    const int64_t nsel = static_cast<int64_t>(selected.size());
-    std::vector<potential> po(static_cast<size_t>(nsel));
-    for (int64_t s = 0; s < nsel; ++s) {
-        int64_t i = selected[s];
-        float px = pos[3 * i];
-        float py = pos[3 * i + 1];
-        float pz = pos[3 * i + 2];
-        refine_position(px, box_f);
-        refine_position(py, box_f);
-        refine_position(pz, box_f);
-        float dx = static_cast<float>(period_box_dd(px, hx_f, box_f) / (1.0 + redshift));
-        float dy = static_cast<float>(period_box_dd(py, hy_f, box_f) / (1.0 + redshift));
-        float dz = static_cast<float>(period_box_dd(pz, hz_f, box_f) / (1.0 + redshift));
-        float dvx = static_cast<float>(vel[3 * i] / std::sqrt(1.0 + redshift) - hvx);
-        float dvy = static_cast<float>(vel[3 * i + 1] / std::sqrt(1.0 + redshift) - hvy);
-        float dvz = static_cast<float>(vel[3 * i + 2] / std::sqrt(1.0 + redshift) - hvz);
-        float dr = radial_distance(dx, dy, dz);
-        po[s].pos[0] = dx;
-        po[s].pos[1] = dy;
-        po[s].pos[2] = dz;
-        po[s].pos[3] = dvx;
-        po[s].pos[4] = dvy;
-        po[s].pos[5] = dvz;
-        po[s].r2 = static_cast<double>(dr * dr);
-        po[s].pe = 0.0;
-        po[s].ke = 0.0;
-    }
-
-    if (nsel > 0) {
-        compute_kinetic_energy(po.data(), nsel, redshift, omega0);
-        compute_potential(po.data(), nsel);
-    }
+    const float n_logint = static_cast<float>(nbins) / (rmax_over_rvir - rmin);
 
     std::vector<float> npro(static_cast<size_t>(2 * nbins), 0.0f);
     std::vector<float> spin(static_cast<size_t>(2 * nbins * 3), 0.0f);
     std::vector<float> velpro(static_cast<size_t>(2 * nbins * 3), 0.0f);
     int64_t n_bound = 0, n_unbound = 0;
     for (int64_t s = 0; s < nsel; ++s) {
-        int bid = (po[s].pe > po[s].ke) ? 0 : 1;
+        int bid = (bound_only && !(po[s].pe > po[s].ke)) ? 1 : 0;
         if (bid == 0) n_bound++;
         else n_unbound++;
         float dr = static_cast<float>(std::sqrt(po[s].r2));
@@ -492,9 +724,195 @@ int haloprop_spin_profile(
         std::memcpy(out_text, text.data(), text.size());
         out_text[text.size()] = '\0';
     }
-    std::fprintf(stderr, "haloprop: rvir=%.8f Nsel=%lld Nbound=%lld Nunbound=%lld\n",
+    std::fprintf(stderr, "haloprop: spin rvir=%.8f Nsel=%lld Nbound=%lld Nunbound=%lld\n",
                  rvir, static_cast<long long>(nsel), static_cast<long long>(n_bound),
                  static_cast<long long>(n_unbound));
+    return 0;
+}
+
+int haloprop_shape(
+    const float *pos,
+    const float *vel,
+    int64_t n,
+    double hx, double hy, double hz,
+    double hvx, double hvy, double hvz,
+    double mvir_1e10,
+    double redshift,
+    double omega0,
+    double box,
+    float rmax_over_rvir,
+    float particle_mass,
+    double shape_radius_over_rvir,
+    int shape_iterations,
+    int bound_only,
+    HaloScalars *scalars,
+    HaloSpinResult *meta) {
+    if (!pos || !scalars || !meta || (bound_only && !vel)) return 1;
+    Prepared prepared;
+    int built = build_particles(
+        pos, vel, n,
+        hx, hy, hz, hvx, hvy, hvz,
+        mvir_1e10, redshift, omega0, box,
+        rmax_over_rvir, particle_mass,
+        &prepared);
+    if (built != 0) return built;
+    if (bound_only) evaluate_energy(&prepared, redshift, omega0);
+    scalars->cvmax = 0.0;
+    scalars->beta = 0.0;
+    scalars->alen = 0.0;
+    scalars->blen = 0.0;
+    scalars->clen = 0.0;
+    for (int k = 0; k < 3; ++k) {
+        scalars->a_axis[k] = 0.0;
+        scalars->b_axis[k] = 0.0;
+        scalars->c_axis[k] = 0.0;
+    }
+    calc_shape(prepared.po, prepared.rvir, shape_radius_over_rvir, shape_iterations, bound_only, scalars);
+    write_meta(meta, prepared.rvir, redshift, omega0, 0, static_cast<int64_t>(prepared.po.size()), 0, 0);
+    std::fprintf(stderr, "haloprop: shape rvir=%.8f alen=%.6f blen=%.6f clen=%.6f\n",
+                 prepared.rvir, scalars->alen, scalars->blen, scalars->clen);
+    return 0;
+}
+
+int haloprop_beta(
+    const float *pos,
+    const float *vel,
+    int64_t n,
+    double hx, double hy, double hz,
+    double hvx, double hvy, double hvz,
+    double mvir_1e10,
+    double redshift,
+    double omega0,
+    double box,
+    float rmax_over_rvir,
+    float particle_mass,
+    int bound_only,
+    double *beta,
+    HaloSpinResult *meta) {
+    if (!pos || !vel || !beta || !meta) return 1;
+    Prepared prepared;
+    int built = build_particles(
+        pos, vel, n,
+        hx, hy, hz, hvx, hvy, hvz,
+        mvir_1e10, redshift, omega0, box,
+        rmax_over_rvir, particle_mass,
+        &prepared);
+    if (built != 0) return built;
+    if (bound_only) evaluate_energy(&prepared, redshift, omega0);
+    *beta = calc_beta(prepared.po, prepared.rvir, redshift, omega0, bound_only);
+    write_meta(meta, prepared.rvir, redshift, omega0, 0, static_cast<int64_t>(prepared.po.size()), 0, 0);
+    std::fprintf(stderr, "haloprop: beta rvir=%.8f beta=%.6f\n", prepared.rvir, *beta);
+    return 0;
+}
+
+int haloprop_unbound(
+    const float *pos,
+    const float *vel,
+    int64_t n,
+    double hx, double hy, double hz,
+    double hvx, double hvy, double hvz,
+    double mvir_1e10,
+    double redshift,
+    double omega0,
+    double box,
+    float rmax_over_rvir,
+    float particle_mass,
+    HaloSpinResult *meta) {
+    if (!pos || !vel || !meta) return 1;
+    Prepared prepared;
+    int built = build_particles(
+        pos, vel, n,
+        hx, hy, hz, hvx, hvy, hvz,
+        mvir_1e10, redshift, omega0, box,
+        rmax_over_rvir, particle_mass,
+        &prepared);
+    if (built != 0) return built;
+    evaluate_energy(&prepared, redshift, omega0);
+    int64_t n_bound = 0, n_unbound = 0;
+    for (size_t s = 0; s < prepared.po.size(); ++s) {
+        if (prepared.po[s].pe > prepared.po[s].ke) n_bound++;
+        else n_unbound++;
+    }
+    write_meta(meta, prepared.rvir, redshift, omega0, 0, static_cast<int64_t>(prepared.po.size()), n_bound, n_unbound);
+    std::fprintf(stderr, "haloprop: unbound rvir=%.8f Nbound=%lld Nunbound=%lld\n",
+                 prepared.rvir, static_cast<long long>(n_bound), static_cast<long long>(n_unbound));
+    return 0;
+}
+
+int haloprop_concentration(
+    const float *pos,
+    int64_t n,
+    double hx, double hy, double hz,
+    double mvir_1e10,
+    double redshift,
+    double omega0,
+    double box,
+    float particle_mass,
+    double *cvmax,
+    HaloSpinResult *meta) {
+    if (!pos || !cvmax || !meta || n < 0) return 1;
+    Prepared prepared;
+    int built = build_particles(
+        pos, nullptr, n,
+        hx, hy, hz, 0.0, 0.0, 0.0,
+        mvir_1e10, redshift, omega0, box,
+        1.0f, particle_mass,
+        &prepared);
+    if (built != 0) return built;
+    *cvmax = calc_cvmax(prepared.po, mvir_1e10, prepared.rvir);
+    write_meta(meta, prepared.rvir, redshift, omega0, 0, static_cast<int64_t>(prepared.po.size()), 0, 0);
+    std::fprintf(stderr, "haloprop: concentration rvir=%.8f cvmax=%.6f\n", prepared.rvir, *cvmax);
+    return 0;
+}
+
+int haloprop_environment(
+    const float *pos,
+    int64_t n,
+    double hx, double hy, double hz,
+    double box,
+    double rmin,
+    double rmax,
+    int nbins,
+    double n_particles_in_box,
+    double *out_count,
+    double *out_delta) {
+    if (!pos || !out_count || !out_delta || nbins <= 0 || rmin <= 0.0 || rmax <= rmin || n < 0) return 1;
+    const float box_f = static_cast<float>(box);
+    const float hx_f = static_cast<float>(hx);
+    const float hy_f = static_cast<float>(hy);
+    const float hz_f = static_cast<float>(hz);
+    const float rmin_f = static_cast<float>(rmin);
+    const float rmax_f = static_cast<float>(rmax);
+    const float n_logint = static_cast<float>(nbins) / std::log10(rmax_f / rmin_f);
+    std::vector<double> count(static_cast<size_t>(nbins), 0.0);
+    for (int64_t i = 0; i < n; ++i) {
+        float px = pos[3 * i];
+        float py = pos[3 * i + 1];
+        float pz = pos[3 * i + 2];
+        refine_position(px, box_f);
+        refine_position(py, box_f);
+        refine_position(pz, box_f);
+        double dx = period_box_dd(px, hx_f, box_f);
+        double dy = period_box_dd(py, hy_f, box_f);
+        double dz = period_box_dd(pz, hz_f, box_f);
+        double r = std::sqrt(std::pow(dx, 2) + std::pow(dy, 2) + std::pow(dz, 2));
+        float rf = static_cast<float>(r);
+        if (rf < rmin_f || rf >= rmax_f) continue;
+        int bin = static_cast<int>(n_logint * std::log10(rf / rmin_f));
+        if (bin < 0 || bin >= nbins) continue;
+        count[static_cast<size_t>(bin)] += 1.0;
+    }
+    const double nbar = (n_particles_in_box > 0.0 && box > 0.0)
+                            ? n_particles_in_box / (box * box * box)
+                            : 0.0;
+    const double pi = 3.141592653;
+    for (int k = 0; k < nbins; ++k) {
+        double rin = rmin * std::pow(rmax / rmin, static_cast<double>(k) / nbins);
+        double rout = rmin * std::pow(rmax / rmin, static_cast<double>(k + 1) / nbins);
+        double volume = 4.0 / 3.0 * pi * (rout * rout * rout - rin * rin * rin);
+        out_count[k] = count[static_cast<size_t>(k)];
+        out_delta[k] = (nbar > 0.0 && volume > 0.0) ? count[static_cast<size_t>(k)] / (nbar * volume) - 1.0 : 0.0;
+    }
     return 0;
 }
 

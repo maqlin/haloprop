@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the block bounding-box index for one TNG snapshot.
 
-This reads every PartType1/Coordinates array once. Run it as a batch job.
+This reads every PartType1/Coordinates array once and writes file_id, offset,
+count, bmin, and bmax. Run it as a batch job.
 """
 
 from __future__ import annotations

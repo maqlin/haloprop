@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Minimal spin-profile example. Edit the three paths, then run this file.
+"""Spin profile for one halo.
 
-Building the block index is a separate one-time read of every dark-matter
-coordinate: scripts/build_block_index.py
+Copy config/params.example.json to config/params.json and set paths.
 """
 
-from haloprop import TNGSnapshot, compute_spin_profile, read_catalog
+from pathlib import Path
 
-snap = TNGSnapshot("/path/to/TNG", snap=99)
-snap.attach_index("/path/to/snap99_block_index.npz")
-halo = read_catalog("/path/to/halo_catalog.txt", max_rows=1)[0]
-profile = compute_spin_profile(snap, halo, rmax=4.0, nbins=16)
+from haloprop import compute_spin_profile, load_params, open_snapshot, read_catalog
+
+params = load_params("config/params.json")
+snap = open_snapshot(params)
+halo = read_catalog(params.paths.halo_catalog, max_rows=1)[0]
+profile = compute_spin_profile(snap, halo, params=params)
 print(profile.n_bound, profile.n_unbound, profile.rvir)
-profile.write("halo0.txt")
+out = Path(params.paths.output) if params.paths.output else Path(".")
+out.mkdir(parents=True, exist_ok=True)
+profile.write(str(out / "halo0_spin.txt"))

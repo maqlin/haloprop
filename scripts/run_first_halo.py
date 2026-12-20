@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Compute the 0-4 Rvir spin profile of one catalog halo and compare it."""
+"""Compute the 0-4 Rvir spin profile of one catalog halo.
+
+The printed comparison is against the old text file. That file followed
+the 960-file particle order, which this package no longer applies, so the
+lines are not expected to match character for character.
+"""
 
 from __future__ import annotations
 
@@ -31,7 +36,7 @@ def main() -> None:
     snapshot = TNGSnapshot(args.base, args.snap)
     snapshot.attach_index(args.index)
     halo = read_catalog(args.catalog, max_rows=args.halo + 1)[args.halo]
-    profile = compute_spin_profile(snapshot, halo, rmax=4.0, nbins=16, legacy_order=True)
+    profile = compute_spin_profile(snapshot, halo, rmax=4.0, nbins=16)
     profile.write(args.out)
     print(
         f"rvir={profile.rvir:.8f} N={profile.n_selected} "
@@ -39,19 +44,20 @@ def main() -> None:
     )
     with open(args.reference, "r", encoding="utf-8") as handle:
         reference = "".join(next(handle) for _ in range(args.reference_lines))
+    got = profile.text.splitlines()
+    ref = reference.splitlines()
     if profile.text == reference:
-        print("MATCH reference")
-    else:
-        print("DIFFERENCE against reference")
-        got = profile.text.splitlines()
-        ref = reference.splitlines()
-        for i, (a, b) in enumerate(zip(got, ref)):
-            if a != b:
-                print(f"line {i+1}")
-                print(" got", a)
-                print(" ref", b)
-                break
-        raise SystemExit(1)
+        print(f"MATCH reference ({len(got)} lines)")
+        return
+    mismatches = [(i, a, b) for i, (a, b) in enumerate(zip(got, ref)) if a != b]
+    print(f"DIFFERENCE against reference: {len(mismatches)} / {len(ref)} lines")
+    for i, a, b in mismatches[:8]:
+        print(f"line {i + 1}")
+        print(" got", a)
+        print(" ref", b)
+    if len(got) != len(ref):
+        print(f"line count got={len(got)} ref={len(ref)}")
+    raise SystemExit(1)
 
 
 if __name__ == "__main__":
