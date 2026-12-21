@@ -1,46 +1,38 @@
-# cospart
+# Cospart
 
-cospart reads cosmological particle data, measures halo and large-scale quantities, and writes the results. Dark matter and baryons are both in scope. A new simulation needs a new reader. A new quantity needs a new function on the same particle arrays. The kernel does not change.
+Portable measurements for cosmological simulations. The same halo and galaxy analysis runs on hydro and N-body snapshots. IllustrisTNG is supported. FIRE and Colibre plug in as new readers. The measurements stay put.
 
 ## Description
 
-The work is three steps.
+Cospart does three things.
 
-1. **Read.** Each simulation has its own on-disk layout, so each simulation has its own reader. The readers return the same arrays: positions in comoving Mpc/h, and velocities in the snapshot's internal units. Snapshots that are too large to scan once per halo use a cell-segment index, so a later read touches only the cells that overlap the search region. Two entry points share that index:
-   - one halo, inside a chosen radius
-   - a group of halos, with each cell read once
-2. **Process.** A quantity is computed from those arrays. If the quantity needs bound particles, the kernel evaluates potential and kinetic energy and keeps particles with `pe > ke`. If it does not, that step is skipped. Concentration and the large-scale shells never evaluate the energy.
-3. **Write.** Paths, particle options, and radial settings live in one parameter file. Each result object can write a text file.
+1. **Read** particles from a simulation. Each code has its own files, so each code has its own reader. The arrays that come out are the same: positions in comoving Mpc/h, velocities in the snapshot units. A cell-segment index keeps a large snapshot from being scanned once per halo.
+2. **Measure** a halo quantity or the large-scale density. Halo quantities follow `halo.particles`. `bound` evaluates potential and kinetic energy and keeps particles with `pe > ke`. `all` uses every particle in the radial range and skips that step. Environment quantities always use every particle.
+3. **Write** the result. Paths and options live in one parameter file. Each result object writes its own text file.
 
-| Call | What it computes | Bound particles |
+| Call | Quantity | Particles |
 | --- | --- | --- |
-| `compute_spin_profile` | Spin in shells, default 0–4 Rvir | Only when `halo.particles` is `bound` |
-| `compute_shape` | Axis lengths and axes | Only when `halo.particles` is `bound` |
-| `compute_beta` | Velocity anisotropy inside Rvir | Only when `halo.particles` is `bound` |
-| `compute_unbound` | Bound and unbound counts | Always |
-| `compute_concentration` | `c_vmax` inside Rvir | No |
-| `compute_pair_counts` | Counts in logarithmic shells | No |
-| `compute_overdensity` | `N / (n_bar * V_shell) - 1` | No |
+| `compute_spin_profile` | Spin, 0–4 Rvir | `bound` or `all` |
+| `compute_shape` | Axis lengths and axes | `bound` or `all` |
+| `compute_beta` | Velocity anisotropy inside Rvir | `bound` or `all` |
+| `compute_concentration` | `c_vmax` inside Rvir | `bound` or `all` |
+| `compute_unbound` | Bound and unbound counts | `bound` only |
+| `compute_pair_counts` | Shell counts, 5–12 Mpc/h | all particles, physical or comoving |
+| `compute_overdensity` | `N / (n_bar * V_shell) - 1` | all particles, physical or comoving |
 
-`halo.particles` is `bound` or `all`. For spin, shape, beta, and unbound counts the search radius is the comoving distance `Rvir * rmax_over_rvir * (1 + z)`. The default `rmax_over_rvir` is 4. Concentration reads only out to `Rvir * (1 + z)`. Pair-count and overdensity shells are comoving Mpc/h, default 5–12, and are not scaled by Rvir.
+`bound` and `all` come from `halo.particles` in the parameter file. A call can override that with `particles_mode`.
 
-Python groups the quantities into three modules. `halo_prop.py` is spin, shape, beta, the bound count, and concentration, and it calls `cpp/halo_prop.cpp`. `environment.py` is the pair counts and overdensity, and it calls `cpp/environment.cpp`. `galaxy_prop.py` is the place for baryonic quantities; `cpp/galaxy_prop.cpp` is linked and still empty. The three C++ files are linked into one `libcospart.so`.
+The snapshot stores comoving coordinates. Halo radii below are physical. The particle read therefore uses the comoving distance `Rvir * rmax_over_rvir * (1 + z)` for spin, shape, beta, and the unbound count, and `Rvir * (1 + z)` for concentration. The default `rmax_over_rvir` is 4. Pair-count and overdensity shells use every particle. `environment.units` is `physical` by default, so those shell edges are physical Mpc/h. Set it to `comoving` to bin the comoving separation instead. `environment.rmin_mpc_h` and `environment.rmax_mpc_h` are not scaled by Rvir. Halo and galaxy quantities stay in physical units either way.
 
-Each quantity has a `*_from_sample` function, which is the only call into its kernel, and a `compute_*` function, which only reads particles and then calls it. `properties_from_sample(..., which=[...])` runs several `*_from_sample` functions on one sample. Adding a quantity means adding those two functions in the matching module and, if the arithmetic is new, a function in the matching C++ file. The wrapper turns on the energy evaluation only when the new quantity needs bound particles.
+Code is split the same way as the science. `halo_prop.py` calls `cpp/halo_prop.cpp`. `environment.py` calls `cpp/environment.cpp`. `galaxy_prop.py` is reserved for baryons and calls `cpp/galaxy_prop.cpp`, which is linked and still empty. `make` links the three files into `libcospart.so`.
 
-`cpp/third_party/fast3tree.c` is from Peter Behroozi's Rockstar, copyright (C) 2010, Peter Behroozi, Stanford University. Keep the copyright header in that file.
+A new quantity is two functions in the matching module: `*_from_sample` runs the kernel on particles already in memory, and `compute_*` only reads the snapshot and then calls it. `properties_from_sample(..., which=[...])` runs several `*_from_sample` functions on one sample.
+
+`cpp/third_party/fast3tree.c` is from Peter Behroozi's Rockstar, copyright (C) 2010, Peter Behroozi, Stanford University. Keep that copyright header.
 
 ## Installation
 
-Install from a source checkout. The readers, `scripts/`, and `jobs/` live in the repository.
-
-Already on the machine:
-
-- Python >= 3.9
-- g++ with OpenMP (`libgomp`)
-- make
-
-numpy and h5py are installed with the package.
+Python >= 3.9, g++ with OpenMP, and make must already be on the machine. numpy and h5py are installed with the package.
 
 ```bash
 git clone https://github.com/<your-username>/cospart.git
@@ -48,9 +40,7 @@ cd cospart
 pip install -e .
 ```
 
-`pip install -e .` runs `make` and writes `src/cospart/libcospart.so`. Python loads that library with ctypes. After a change under `cpp/`, run `make` again in the repository root.
-
-Tests that do not read a snapshot:
+That runs `make` and writes `src/cospart/libcospart.so`. After a change under `cpp/`, run `make` again in the repository root.
 
 ```bash
 pip install -e ".[test]"
@@ -59,46 +49,48 @@ pytest tests/ -q
 
 ## Data
 
-Paths and options live in `config/params.json`. Copy the example once and edit it on each machine. Lines that start with `//` are comments. `config/params.json` is gitignored.
+Copy the example parameter file and edit the paths. Lines starting with `//` are comments. `config/params.json` is not committed.
 
 ```bash
 cp config/params.example.json config/params.json
 ```
 
-`load_params()` reads `HALOPROP_PARAMS` when that variable is set, otherwise `config/params.json`. `open_snapshot(params)` opens the reader selected by `simulation_type` and attaches the indexes whose paths are set.
+`load_params()` reads `HALOPROP_PARAMS` when that variable is set, otherwise `config/params.json`. `open_snapshot(params)` opens the reader named by `simulation_type` and attaches any index whose path is set.
 
-| Key | What you set |
+| Key | Role |
 | --- | --- |
-| `simulation_type` | `TNG` today. `Colibre` is reserved |
-| `particle_path` | Snapshot root directory |
+| `simulation_type` | `TNG`. `Colibre` is reserved |
+| `particle_path` | Snapshot root |
 | `snap` | Snapshot number |
-| `halo_catalog` | Halo file. Columns `id M x y z vx vy vz`. `M` is in `1e10` Msun/h. Positions are comoving Mpc/h |
-| `cell_index` | Prefix of the cell-segment index, without a suffix |
-| `block_index` | Optional `.npz` of block boxes. The group reader uses it to skip a distant file. Leave it empty if you do not have it |
-| `output` | Directory for text results. Empty means the current directory |
-| `simulation` | Leave `box_mpc_h`, `omega_m`, and `redshift` as `null` to read the snapshot header. `particle_mass_msun_h` defaults to `4.7e7` |
-| `halo` | `particles` (`bound` or `all`), `rmax_over_rvir`, `nbins`, and the shape settings |
-| `environment` | Shell edges in comoving Mpc/h |
+| `halo_catalog` | `id M x y z vx vy vz`. `M` is in `1e10` Msun/h. Positions are comoving Mpc/h |
+| `cell_index` | Cell-segment prefix, no suffix |
+| `block_index` | Optional block boxes. Used to skip a file that misses a whole group of halos |
+| `output` | Text output directory. Empty means the current directory |
+| `simulation` | `null` box, Omega_m, and redshift are read from the snapshot header. Particle mass defaults to `4.7e7` |
+| `halo` | `particles`, `rmax_over_rvir`, spin bins, shape settings |
+| `environment` | Physical shell edges, Mpc/h |
 
 ### IllustrisTNG
 
-Set `simulation_type` to `TNG`. Files are laid out as:
+`snap` in the parameter file selects the snapshot. The reader opens
 
 ```text
-<particle_path>/output/snapdir_099/snap_099.0.hdf5
+<particle_path>/output/snapdir_<snap>/snap_<snap>.0.hdf5
 ```
 
-The reader currently loads dark matter, `PartType1`. Coordinates are converted from ckpc/h to comoving Mpc/h and wrapped into the box. Velocities stay in the snapshot's internal units. Gas, stars, and black holes are the same reader interface with a different particle type. They are not wired up yet.
+with `<snap>` written as three digits. Snapshot 99 is only the example in `config/params.example.json`. Any other snapshot number is the same key. Redshift, Omega_m, and the box are read from that snapshot's header unless the parameter file overrides them. The cell-segment index and the halo catalog have to be the ones built for that same snapshot.
 
-A snapshot is too large to scan once per halo. The cell-segment index records, for each 1 Mpc/h cell, the contiguous runs `(file_id, offset, count)` of particles that fall in that cell. Build it once per snapshot. `cell_index` is the path prefix. These three files must sit beside it:
+Dark matter is `PartType1`. Stored coordinates are converted from ckpc/h to comoving Mpc/h and wrapped into the box. Every measured length is then divided by `1 + z`, so the reported quantities are physical. Gas, stars, and black holes use the same reader interface and are not connected yet.
+
+Lengths (`Rvir`, shape axes, shell edges) are physical Mpc/h. Spin uses those physical separations and peculiar velocities in km/s. `c_vmax`, beta, and overdensity are dimensionless and are computed from the physical lengths. The same run at another redshift uses that snapshot's `z` automatically.
+
+The cell-segment index stores, for each 1 Mpc/h cell, the runs `(file_id, offset, count)` that fall in it. Build it once per snapshot. These three files must exist:
 
 ```text
 <cell_index>.json
 <cell_index>.cells.npy
 <cell_index>.segs
 ```
-
-Build on a compute node, not a login node. Point `jobs/qsub_build_cell_segments.sh` at `particle_path` and `cell_index`, then submit that script. Or run:
 
 ```bash
 python scripts/build_cell_segments.py \
@@ -107,15 +99,15 @@ python scripts/build_cell_segments.py \
   --out <cell_index>
 ```
 
-For TNG300-1 the dark-matter coordinates are about 190 GB (1.5625e10 particles, 12 bytes each). They are read in chunks of 4 million particles. The example job asks for 128 GB of RAM, 4 cores, and 24 hours. The finished `.segs` file is about 75 GB. Sorting needs about 110 GB of free disk for temporary files, which are removed at the end.
+`jobs/qsub_build_cell_segments.sh` is a PBS example. Run it on a compute node. For TNG300-1 the dark-matter coordinates are about 190 GB and are read in chunks of 4 million particles. The example job asks for 128 GB of RAM, 4 cores, and 24 hours. The finished `.segs` file is about 75 GB. Sorting needs about 110 GB of free disk, released at the end.
 
 ### FIRE
 
-Not implemented. FIRE particle files are not Illustris HDF5 chunks, so they need their own reader. That reader has to return the same position and velocity arrays. The halo and environment functions then stay unchanged.
+Not implemented. A FIRE reader has to return the same position and velocity arrays. Halo, galaxy, and environment functions then stay as they are.
 
 ### Colibre
 
-Not implemented. `simulation_type` may be set to `Colibre`. `open_snapshot` raises `NotImplementedError`. The on-disk layout is not specified yet. A reader has to supply the same position and velocity arrays as the TNG reader.
+Not implemented. `simulation_type` may be `Colibre`. `open_snapshot` raises `NotImplementedError`.
 
 ## Author & Maintainers
 
@@ -123,13 +115,11 @@ Maintainer: maqlin
 
 ## Running the codes
 
-Install the package, copy `config/params.example.json` to `config/params.json`, and set the paths. Build the cell-segment index once if the three files are missing. Then either measure one halo, or read a group and measure the samples.
-
-`jobs/*.sh` is a PBS example for one cluster. On another machine, call `scripts/*.py` from your own job script. Set `OMP_NUM_THREADS` for the force loop. Without a cell-segment index or a block index, the property functions refuse to scan the snapshot. A batch job may pass `allow_full_scan=True`.
+Set `config/params.json`, build the cell-segment index once, then measure one halo or a group. `jobs/*.sh` is written for one cluster. Elsewhere, call `scripts/*.py` from your own job script. Set `OMP_NUM_THREADS` for the force loop. With no index attached, the measurements refuse to scan the snapshot unless `allow_full_scan=True`.
 
 ### One halo
 
-`compute_concentration` reads the particles inside one Rvir and does not evaluate the potential. Swap the function name for another quantity. `examples/shape.py` and `examples/spin_profile.py` follow the same pattern. `compute_shape(...).write` stores `mvir alen blen clen Ax Ay Az`. A spin profile writes one line per shell, `n Sx Sy Sz Vx Vy Vz`.
+`halo.particles` selects bound or all particles for every halo quantity, including concentration. `examples/shape.py` and `examples/spin_profile.py` follow this pattern. Shape text is `mvir alen blen clen Ax Ay Az`. Spin text is one line per shell, `n Sx Sy Sz Vx Vy Vz`.
 
 ```python
 from pathlib import Path
@@ -147,9 +137,11 @@ out.mkdir(parents=True, exist_ok=True)
 result.write(str(out / "halo0_cvmax.txt"))
 ```
 
+Pass `particles_mode="all"` to use every particle inside Rvir for that call only.
+
 ### A group of halos
 
-`iter_covered_halos` reads each cell once and yields a halo when every cell overlapping its search sphere has been read. Use `velocities=False` for concentration and the shells. Spin, beta, unbound counts, and bound shape need `velocities=True`, because the energy step uses velocities. The `*_from_sample` call does not open the snapshot again.
+`iter_covered_halos` reads each cell once. Halo quantities that use bound particles need velocities in the sample. Pair counts and overdensity do not, and they still count every particle in the shell.
 
 ```python
 from cospart import load_params, open_snapshot, read_catalog
@@ -160,13 +152,14 @@ from cospart.properties.from_sample import concentration_from_sample
 params = load_params("config/params.json")
 snap = open_snapshot(params)
 halos = read_catalog(params.paths.halo_catalog, max_rows=20)
+bound = params.halo.particles == "bound"
 
 def radius_for(halo):
     radius, _rmax, _z, _om, _box, _mass = search_radius(snap, halo, params, rmax=1.0)
     return radius
 
 for halo, sample, status in iter_covered_halos(
-    snap, halos, radius_for, velocities=False,
+    snap, halos, radius_for, velocities=bound,
 ):
     result = concentration_from_sample(
         sample,
@@ -175,8 +168,9 @@ for halo, sample, status in iter_covered_halos(
         omega_m=snap.header.omega_m,
         box=snap.header.box_mpc_h,
         particle_mass=params.simulation.particle_mass_msun_h,
+        bound_only=bound,
     )
     print(halo.mvir, result.n_selected, result.cvmax)
 ```
 
-The read radius has to cover every quantity computed from that sample. Concentration needs 1 Rvir. Spin, shape, beta, and unbound counts need `rmax_over_rvir` (default 4). Pair counts and overdensity need the outer shell edge, default 12 Mpc/h. For those, call `search_radius(..., rmax=None)` and pass `velocities=True` when any requested quantity needs bound particles.
+Spin, shape, beta, and the unbound count need a search radius of `rmax_over_rvir` (default 4) and `velocities=True` when bound particles are requested. Pair counts and overdensity need the outer shell edge, default 12 Mpc/h, and `velocities=False`.

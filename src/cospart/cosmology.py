@@ -37,6 +37,6 @@ def virial_density(redshift: float, omega_m: float) -> float:
 
 
 def rvir_from_mvir(redshift: float, omega_m: float, mvir_msun_h: float) -> float:
-    """Bryan & Norman virial radius, comoving Mpc/h at the snapshot redshift."""
+    """Bryan & Norman virial radius in physical Mpc/h."""
     vird = virial_density(redshift, omega_m)
     return (3.0 * mvir_msun_h / (4.0 * PI * vird)) ** (1.0 / 3.0)

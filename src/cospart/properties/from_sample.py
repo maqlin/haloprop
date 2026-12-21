@@ -50,7 +50,7 @@ _SHELL_NAMES = frozenset({"pair_counts", "overdensity"})
 def _needs_velocity(name: str, bound_only: bool) -> bool:
     if name in _VELOCITY_REQUIRED:
         return True
-    return name == "shape" and bound_only
+    return name in ("shape", "concentration") and bound_only
 
 
 def _property_names(which: Iterable[str] | None) -> tuple[str, ...]:
@@ -114,6 +114,7 @@ def properties_from_sample(
     shell_rmax: float | None = None,
     shell_nbins: int | None = None,
     n_particles: int | None = None,
+    units: str = "physical",
 ) -> dict:
     """Compute the named properties of one already-loaded sample.
 
@@ -124,7 +125,7 @@ def properties_from_sample(
 
     ``rmax`` is in units of Rvir and applies to spin, shape, beta, and
     unbound. ``nbins`` is the spin-profile bin count. ``shell_rmin`` and
-    ``shell_rmax`` are comoving Mpc/h for pair counts and overdensity,
+    ``shell_rmax`` are physical Mpc/h for pair counts and overdensity,
     together with ``shell_nbins`` and ``n_particles``.
 
     If a requested quantity needs velocities and ``sample["vel"]`` is
@@ -160,16 +161,16 @@ def properties_from_sample(
         elif name == "concentration":
             out[name] = concentration_from_sample(
                 sample, halo, redshift=redshift, omega_m=omega_m, box=box,
-                particle_mass=particle_mass,
+                particle_mass=particle_mass, bound_only=bound_only,
             )
         elif name == "pair_counts":
             out[name] = pair_counts_from_sample(
                 sample, halo, box=box, rmin=shell_rmin, rmax=shell_rmax,
-                nbins=shell_nbins, n_particles=n_particles,
+                nbins=shell_nbins, n_particles=n_particles, redshift=redshift, units=units,
             )
         elif name == "overdensity":
             out[name] = overdensity_from_sample(
                 sample, halo, box=box, rmin=shell_rmin, rmax=shell_rmax,
-                nbins=shell_nbins, n_particles=n_particles,
+                nbins=shell_nbins, n_particles=n_particles, redshift=redshift, units=units,
             )
     return out

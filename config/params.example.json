@@ -4,11 +4,13 @@
 
   "particle_path": "/hscratch/maqlin/TNG300-1-Dark",
   // Directory of the raw particle snapshot. Do not point this at a preprocessed gadget file.
-  // TNG layout: <particle_path>/output/snapdir_099/snap_099.0.hdf5
+  // TNG layout: <particle_path>/output/snapdir_<snap>/snap_<snap>.*.hdf5
+  // <snap> is the "snap" key below, zero-padded to three digits. 99 is only an example.
   // The value above is the Sirius TNG300-1-Dark snapshot. Change it on another machine.
 
   "snap": 99,
-  // Snapshot number. TNG opens output/snapdir_<snap>/snap_<snap>.*.hdf5 under particle_path.
+  // Snapshot number. Any snapshot of this simulation. TNG opens
+  // output/snapdir_<snap>/snap_<snap>.*.hdf5. Redshift is read from that snapshot's header.
 
   "halo_catalog": "/sscratch/maqlin/TNG300-1-Dark/Spin_profile/diffz/TNG300_IdMxyzvs_M10.5_Group.snap99.txt",
   // Halo file path. Whitespace-separated columns: id M x y z vx vy vz.
@@ -73,15 +75,18 @@
 
   "environment": {
     "rmin_mpc_h": 5.0,
-    // Inner large-scale shell edge in comoving Mpc/h. Not scaled by Rvir.
+    // Inner large-scale shell edge in physical Mpc/h. Not scaled by Rvir.
 
     "rmax_mpc_h": 12.0,
-    // Outer large-scale shell edge in comoving Mpc/h. This is also the query radius.
+    // Outer large-scale shell edge in physical Mpc/h. The snapshot search uses this times (1 + z).
 
     "nbins": 10,
     // Number of shells from rmin_mpc_h to rmax_mpc_h.
 
-    "binning": "log"
-    // "log" uses logarithmic shells, matching the original pair-count program. No potential is evaluated.
+    "binning": "log",
+    // "log" uses logarithmic shells. No potential is evaluated.
+
+    "units": "physical"
+    // "physical" (default) or "comoving". Halo and galaxy quantities stay physical.
   }
 }

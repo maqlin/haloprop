@@ -292,11 +292,19 @@ def concentration_from_sample(
     omega_m: float,
     box: float,
     particle_mass: float = 4.7e7,
+    bound_only: bool = False,
 ) -> Concentration:
-    """``c_vmax`` from positions already stored in ``sample``. No potential."""
+    """``c_vmax`` from particles already stored in ``sample``.
+
+    ``bound_only`` evaluates the potential and keeps particles with
+    ``pe > ke``. That path requires ``sample["vel"]``. ``bound_only`` false
+    uses every particle inside Rvir and does not read velocities.
+    """
+    if bound_only:
+        require_velocity(sample, "concentration")
     raw = _native.concentration(
         sample["pos"], halo, redshift=redshift, omega_m=omega_m, box=box,
-        particle_mass=particle_mass,
+        particle_mass=particle_mass, vel=sample.get("vel"), bound_only=bound_only,
     )
     return Concentration(**raw)
 
@@ -306,12 +314,17 @@ def compute_concentration(
     halo: Halo,
     params: Params | None = None,
     particle_mass: float | None = None,
+    particles_mode: str | None = None,
     allow_full_scan: bool = False,
 ) -> Concentration:
+    choice = particle_choice(params, particles_mode)
     radius, _rmax, redshift, omega_m, box, mass = search_radius(snapshot, halo, params, rmax=1.0)
     if particle_mass is not None:
         mass = particle_mass
-    sample = particles(snapshot, halo, radius, velocities=False, allow_full_scan=allow_full_scan)
+    sample = particles(
+        snapshot, halo, radius, velocities=(choice == "bound"), allow_full_scan=allow_full_scan,
+    )
     return concentration_from_sample(
         sample, halo, redshift=redshift, omega_m=omega_m, box=box, particle_mass=mass,
+        bound_only=(choice == "bound"),
     )

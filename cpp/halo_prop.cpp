@@ -432,13 +432,14 @@ static double fit_concentration(double y) {
     return std::log(1.0 + y) - y / (1.0 + y);
 }
 
-static double calc_vmax(const std::vector<potential> &po, double rvir) {
+static double calc_vmax(const std::vector<potential> &po, double rvir, int bound_only) {
     const double gc = 4.30117902e-9;
     const int vmax_bins = 100;
     int bins[vmax_bins];
     std::memset(bins, 0, sizeof(bins));
     double rscale = static_cast<double>(vmax_bins) / rvir;
     for (size_t i = 0; i < po.size(); ++i) {
+        if (bound_only && po[i].pe < po[i].ke) continue;
         double r = std::sqrt(po[i].r2);
         int bin = static_cast<int>(r * rscale);
         if (bin >= vmax_bins) continue;
@@ -456,10 +457,10 @@ static double calc_vmax(const std::vector<potential> &po, double rvir) {
     return std::sqrt(gc * vmax * g_parmass);
 }
 
-static double calc_cvmax(const std::vector<potential> &po, double mvir_1e10, double rvir) {
+static double calc_cvmax(const std::vector<potential> &po, double mvir_1e10, double rvir, int bound_only) {
     double mvir = mvir_1e10 * 1e10;
     double vvir = std::sqrt((2 * 6.754 * mvir / (rvir * 3.1 * 1e9)));
-    double vmax = calc_vmax(po, rvir);
+    double vmax = calc_vmax(po, rvir, bound_only);
     double ratio = vmax / vvir;
     double eps = 0.2, tol = 0.000001;
     double cmin = 2.4, cmax = 200.0;
@@ -821,26 +822,38 @@ int haloprop_unbound(
 
 int haloprop_concentration(
     const float *pos,
+    const float *vel,
     int64_t n,
     double hx, double hy, double hz,
+    double hvx, double hvy, double hvz,
     double mvir_1e10,
     double redshift,
     double omega0,
     double box,
     float particle_mass,
+    int bound_only,
     double *cvmax,
     HaloSpinResult *meta) {
-    if (!pos || !cvmax || !meta || n < 0) return 1;
+    if (!pos || !cvmax || !meta || n < 0 || (bound_only && !vel)) return 1;
     Prepared prepared;
     int built = build_particles(
-        pos, nullptr, n,
-        hx, hy, hz, 0.0, 0.0, 0.0,
+        pos, bound_only ? vel : nullptr, n,
+        hx, hy, hz, hvx, hvy, hvz,
         mvir_1e10, redshift, omega0, box,
         1.0f, particle_mass,
         &prepared);
     if (built != 0) return built;
-    *cvmax = calc_cvmax(prepared.po, mvir_1e10, prepared.rvir);
-    write_meta(meta, prepared.rvir, redshift, omega0, 0, static_cast<int64_t>(prepared.po.size()), 0, 0);
+    if (bound_only) evaluate_energy(&prepared, redshift, omega0);
+    *cvmax = calc_cvmax(prepared.po, mvir_1e10, prepared.rvir, bound_only);
+    int64_t n_used = 0;
+    if (bound_only) {
+        for (size_t i = 0; i < prepared.po.size(); ++i) {
+            if (!(prepared.po[i].pe < prepared.po[i].ke)) n_used++;
+        }
+    } else {
+        n_used = static_cast<int64_t>(prepared.po.size());
+    }
+    write_meta(meta, prepared.rvir, redshift, omega0, 0, n_used, 0, 0);
     std::fprintf(stderr, "haloprop: concentration rvir=%.8f cvmax=%.6f\n", prepared.rvir, *cvmax);
     return 0;
 }

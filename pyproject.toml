@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cospart"
 version = "0.1.0"
-description = "Read, measure, and write cosmological particle data from multiple simulations"
+description = "Portable halo and galaxy measurements for hydro and N-body cosmological simulations"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy", "h5py"]

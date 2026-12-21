@@ -134,6 +134,7 @@ def test_params_example_has_separate_sections():
     assert params.environment.rmin_mpc_h == 5.0
     assert params.environment.rmax_mpc_h == 12.0
     assert params.environment.nbins == 10
+    assert params.environment.units == "physical"
     assert params.simulation.particle_mass_msun_h == 4.7e7
     assert params.simulation.box_mpc_h is None
     assert params.halo.particles == "bound"

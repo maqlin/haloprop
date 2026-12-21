@@ -43,6 +43,7 @@ class EnvironmentParams:
     rmax_mpc_h: float = 12.0
     nbins: int = 10
     binning: str = "log"
+    units: str = "physical"
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,7 @@ def load_params(path: Optional[str] = None) -> Params:
             rmax_mpc_h=float(environment.get("rmax_mpc_h", 12.0)),
             nbins=int(environment.get("nbins", 10)),
             binning=str(environment.get("binning", "log")),
+            units=_shell_units(environment.get("units", "physical")),
         ),
         paths=PathParams(
             simulation_type=simulation_type,
@@ -173,6 +175,13 @@ def _first(raw: dict, legacy: dict, key: str, old_key: Optional[str] = None, def
     if old_key and old_key in raw:
         return raw[old_key]
     return default
+
+
+def _shell_units(value: Any) -> str:
+    text = str(value).strip().lower()
+    if text in ("physical", "comoving"):
+        return text
+    raise ValueError("environment.units must be 'physical' or 'comoving'")
 
 
 def _simulation_type(value: Any) -> str:

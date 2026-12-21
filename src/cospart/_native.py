@@ -116,13 +116,16 @@ def load_library():
     lib.haloprop_unbound.restype = ctypes.c_int
     lib.haloprop_concentration.argtypes = [
         ctypes.POINTER(ctypes.c_float),
+        ctypes.POINTER(ctypes.c_float),
         ctypes.c_int64,
+        ctypes.c_double, ctypes.c_double, ctypes.c_double,
         ctypes.c_double, ctypes.c_double, ctypes.c_double,
         ctypes.c_double,
         ctypes.c_double,
         ctypes.c_double,
         ctypes.c_double,
         ctypes.c_float,
+        ctypes.c_int,
         ctypes.POINTER(ctypes.c_double),
         ctypes.POINTER(_HaloSpinResult),
     ]
@@ -131,6 +134,7 @@ def load_library():
         ctypes.POINTER(ctypes.c_float),
         ctypes.c_int64,
         ctypes.c_double, ctypes.c_double, ctypes.c_double,
+        ctypes.c_double,
         ctypes.c_double,
         ctypes.c_double,
         ctypes.c_double,
@@ -285,28 +289,41 @@ def unbound(sample: dict, halo, *, redshift: float, omega_m: float, box: float,
 
 
 def concentration(pos: np.ndarray, halo, *, redshift: float, omega_m: float, box: float,
-                  particle_mass: float = 4.7e7) -> dict:
+                  particle_mass: float = 4.7e7, vel: np.ndarray | None = None,
+                  bound_only: bool = False) -> dict:
     lib = load_library()
     coordinates = np.ascontiguousarray(pos, dtype=np.float32)
+    if bound_only:
+        if vel is None:
+            raise ValueError("concentration requires velocities when bound_only is true")
+        velocities = np.ascontiguousarray(vel, dtype=np.float32)
+        vel_ptr = velocities.ctypes.data_as(ctypes.POINTER(ctypes.c_float))
+    else:
+        velocities = None
+        vel_ptr = None
     value = ctypes.c_double()
     meta = _HaloSpinResult()
     rc = lib.haloprop_concentration(
         coordinates.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+        vel_ptr,
         coordinates.shape[0],
         float(halo.x), float(halo.y), float(halo.z),
+        float(halo.vx), float(halo.vy), float(halo.vz),
         float(halo.mvir),
         float(redshift), float(omega_m), float(box),
         float(particle_mass),
+        1 if bound_only else 0,
         ctypes.byref(value),
         ctypes.byref(meta),
     )
+    del velocities
     if rc != 0:
         raise RuntimeError(f"haloprop_concentration failed with code {rc}")
     return {"rvir": meta.rvir, "n_selected": int(meta.n_selected), "cvmax": float(value.value)}
 
 
 def environment(pos: np.ndarray, halo, *, box: float, rmin: float, rmax: float, nbins: int,
-                n_particles: int) -> tuple[np.ndarray, np.ndarray]:
+                n_particles: int, redshift: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
     lib = load_library()
     coordinates = np.ascontiguousarray(pos, dtype=np.float32)
     count = np.zeros(nbins, np.float64)
@@ -315,7 +332,7 @@ def environment(pos: np.ndarray, halo, *, box: float, rmin: float, rmax: float, 
         coordinates.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
         coordinates.shape[0],
         float(halo.x), float(halo.y), float(halo.z),
-        float(box), float(rmin), float(rmax), int(nbins), float(n_particles),
+        float(box), float(redshift), float(rmin), float(rmax), int(nbins), float(n_particles),
         count.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
         delta.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
     )

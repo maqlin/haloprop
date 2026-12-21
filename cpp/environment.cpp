@@ -14,6 +14,7 @@ int haloprop_environment(
     int64_t n,
     double hx, double hy, double hz,
     double box,
+    double redshift,
     double rmin,
     double rmax,
     int nbins,
@@ -21,6 +22,7 @@ int haloprop_environment(
     double *out_count,
     double *out_delta) {
     if (!pos || !out_count || !out_delta || nbins <= 0 || rmin <= 0.0 || rmax <= rmin || n < 0) return 1;
+    const double scale = 1.0 + redshift;
     const float box_f = static_cast<float>(box);
     const float hx_f = static_cast<float>(hx);
     const float hy_f = static_cast<float>(hy);
@@ -36,9 +38,9 @@ int haloprop_environment(
         refine_position(px, box_f);
         refine_position(py, box_f);
         refine_position(pz, box_f);
-        double dx = period_box_dd(px, hx_f, box_f);
-        double dy = period_box_dd(py, hy_f, box_f);
-        double dz = period_box_dd(pz, hz_f, box_f);
+        double dx = period_box_dd(px, hx_f, box_f) / scale;
+        double dy = period_box_dd(py, hy_f, box_f) / scale;
+        double dz = period_box_dd(pz, hz_f, box_f) / scale;
         double r = std::sqrt(dx * dx + dy * dy + dz * dz);
         float rf = static_cast<float>(r);
         if (rf < rmin_f || rf >= rmax_f) continue;
@@ -46,8 +48,9 @@ int haloprop_environment(
         if (bin < 0 || bin >= nbins) continue;
         count[static_cast<size_t>(bin)] += 1.0;
     }
-    const double nbar = (n_particles_in_box > 0.0 && box > 0.0)
-                            ? n_particles_in_box / (box * box * box)
+    const double box_phys = box / scale;
+    const double nbar = (n_particles_in_box > 0.0 && box_phys > 0.0)
+                            ? n_particles_in_box / (box_phys * box_phys * box_phys)
                             : 0.0;
     const double pi = 3.141592653;
     for (int k = 0; k < nbins; ++k) {
