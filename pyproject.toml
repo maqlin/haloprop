@@ -3,9 +3,9 @@ requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "haloprop"
+name = "cospart"
 version = "0.1.0"
-description = "Dark-matter halo properties and large-scale density, with a C++ kernel"
+description = "Read, measure, and write cosmological particle data from multiple simulations"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["numpy", "h5py"]

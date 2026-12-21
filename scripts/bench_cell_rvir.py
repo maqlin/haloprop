@@ -13,10 +13,10 @@ import argparse
 import time
 from pathlib import Path
 
-from haloprop.catalog import read_catalog
-from haloprop.cosmology import rvir_from_mvir
-from haloprop.io.tng import TNGSnapshot
-from haloprop.properties.beta import compute_beta
+from cospart.catalog import read_catalog
+from cospart.cosmology import rvir_from_mvir
+from cospart.io.tng import TNGSnapshot
+from cospart.properties.halo_prop import compute_beta
 
 
 def _last_reference(path: Path) -> tuple[float, float]:

@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from haloprop import compute_shape, load_params, open_snapshot, read_catalog
+from cospart import compute_shape, load_params, open_snapshot, read_catalog
 
 params = load_params("config/params.json")
 snap = open_snapshot(params)

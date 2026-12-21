@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from haloprop.io.cellseg import cell_ids_for_sphere, feed_chunk
+from cospart.io.cellseg import cell_ids_for_sphere, feed_chunk
 
 
 def _cover(chunks, max_count=65535):

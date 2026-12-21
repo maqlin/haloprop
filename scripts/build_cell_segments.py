@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import argparse
 
-from haloprop.io.cellseg import build_cell_segments
-from haloprop.io.tng import TNGSnapshot
+from cospart.io.cellseg import build_cell_segments
+from cospart.io.tng import TNGSnapshot
 
 
 def main() -> None:

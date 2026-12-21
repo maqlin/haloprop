@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import argparse
 
-from haloprop.catalog import read_catalog
-from haloprop.io.tng import TNGSnapshot
-from haloprop.properties.spin import compute_spin_profile
+from cospart.catalog import read_catalog
+from cospart.io.tng import TNGSnapshot
+from cospart.properties.halo_prop import compute_spin_profile
 
 
 def main() -> None:

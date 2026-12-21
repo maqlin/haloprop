@@ -2,11 +2,11 @@
 
 import numpy as np
 
-from haloprop import _native
-from haloprop.catalog import Halo
-from haloprop.cosmology import rvir_from_mvir
-from haloprop.io.base import tng_position_to_mpc
-from haloprop.io.spatial import aabb_overlaps_sphere
+from cospart import _native
+from cospart.catalog import Halo
+from cospart.cosmology import rvir_from_mvir
+from cospart.io.base import tng_position_to_mpc
+from cospart.io.spatial import aabb_overlaps_sphere
 
 
 def test_rvir_matches_cpp():
@@ -125,7 +125,7 @@ def test_environment_log_shells():
 def test_params_example_has_separate_sections():
     from pathlib import Path
 
-    from haloprop.params import load_params
+    from cospart.params import load_params
 
     path = Path(__file__).resolve().parents[1] / "config" / "params.example.json"
     params = load_params(str(path))

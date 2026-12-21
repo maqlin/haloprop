@@ -7,12 +7,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from haloprop import _native
-from haloprop.catalog import Halo
-from haloprop.properties.beta import HaloBeta
-from haloprop.properties.concentration import Concentration
-from haloprop.properties.environment import Overdensity, PairCounts
-from haloprop.properties.from_sample import (
+from cospart import _native
+from cospart.catalog import Halo
+from cospart.properties.environment import Overdensity, PairCounts
+from cospart.properties.from_sample import (
     beta_from_sample,
     concentration_from_sample,
     overdensity_from_sample,
@@ -22,9 +20,7 @@ from haloprop.properties.from_sample import (
     spin_profile_from_sample,
     unbound_from_sample,
 )
-from haloprop.properties.shape import HaloShape
-from haloprop.properties.spin import SpinProfile
-from haloprop.properties.unbound import UnboundCount
+from cospart.properties.halo_prop import Concentration, HaloBeta, HaloShape, SpinProfile, UnboundCount
 
 Z = 2.220446049250313e-16
 OM = 0.3089
@@ -311,7 +307,7 @@ def test_adapters_have_no_snapshot_parameter_and_write():
 
 
 def test_existing_single_halo_functions_still_take_a_snapshot():
-    from haloprop import (
+    from cospart import (
         compute_beta,
         compute_concentration,
         compute_overdensity,

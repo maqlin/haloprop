@@ -1,8 +1,8 @@
 # Edit on Sirius, then sync to a laptop and push to GitHub
 
-The repository on Sirius is `/home/maqlin/proj_fun`. The laptop checkout is assumed to be `~/haloprop`. Log in from the laptop with `ssh sirius`.
+The repository on Sirius is `/home/maqlin/proj_fun`. The laptop checkout is assumed to be `~/cospart`. Log in from the laptop with `ssh sirius`.
 
-Create the GitHub repository in the browser first, and leave it empty: do not add a generated README, `.gitignore`, or license. The remote looks like `git@github.com:<your-username>/haloprop.git`.
+Create the GitHub repository in the browser first, and leave it empty: do not add a generated README, `.gitignore`, or license. The remote looks like `git@github.com:<your-username>/cospart.git`.
 
 ## Files that are not synced
 
@@ -21,17 +21,17 @@ On Sirius:
 
 ```bash
 cd /home/maqlin/proj_fun
-git bundle create /home/maqlin/haloprop.bundle --all
+git bundle create /home/maqlin/cospart.bundle --all
 ```
 
 On the laptop:
 
 ```bash
-scp sirius:/home/maqlin/haloprop.bundle .
-git clone haloprop.bundle haloprop
-cd haloprop
+scp sirius:/home/maqlin/cospart.bundle .
+git clone cospart.bundle cospart
+cd cospart
 git remote remove origin
-git remote add origin git@github.com:<your-username>/haloprop.git
+git remote add origin git@github.com:<your-username>/cospart.git
 git push -u origin main
 ```
 
@@ -46,7 +46,7 @@ cd /home/maqlin/proj_fun
 git add -A
 git status
 git commit -m "Describe what changed"
-git bundle create /home/maqlin/haloprop.bundle --all
+git bundle create /home/maqlin/cospart.bundle --all
 ```
 
 `git status` should not list `haloprop_index.o*` or `libhaloprop.so`.
@@ -54,9 +54,9 @@ git bundle create /home/maqlin/haloprop.bundle --all
 On the laptop, do not clone again:
 
 ```bash
-scp sirius:/home/maqlin/haloprop.bundle .
-cd ~/haloprop
-git pull ~/haloprop.bundle main
+scp sirius:/home/maqlin/cospart.bundle .
+cd ~/cospart
+git pull ~/cospart.bundle main
 git push
 ```
 

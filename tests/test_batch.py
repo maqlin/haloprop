@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from haloprop.catalog import Halo
-from haloprop.io.batch import (
+from cospart.catalog import Halo
+from cospart.io.batch import (
     COMPLETE,
     BatchReadStats,
     _BlockGate,

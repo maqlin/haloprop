@@ -10,8 +10,8 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from haloprop.io.spatial import BlockIndex, merge_indexes
-from haloprop.io.tng import TNGSnapshot
+from cospart.io.spatial import BlockIndex, merge_indexes
+from cospart.io.tng import TNGSnapshot
 
 
 def main() -> None:

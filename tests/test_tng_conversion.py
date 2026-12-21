@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from haloprop.io.tng import TNGSnapshot
+from cospart.io.tng import TNGSnapshot
 
 
 def test_first_particles_match_gadget_file30():
